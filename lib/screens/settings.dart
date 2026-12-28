@@ -1,0 +1,650 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../bluetooth.dart';
+import '../mail/briefing.dart';
+import '../mail/mail_account.dart';
+import '../widgets.dart';
+import 'help.dart';
+import 'my_info.dart';
+import 'reply_tone.dart';
+
+/// Choices from 앱 설정, kept in a JSON file in the app's support folder.
+class AppSettings {
+  const AppSettings({
+    this.listSize = 20,
+    this.checkMinutes = 0,
+    this.screenMode = 'touch',
+    this.autoRun = false,
+    this.autoDevice,
+    this.autoDeviceName,
+    this.autoRanOn,
+    this.readVoice = 0,
+    this.replyTone = 'none',
+    this.replyToneNote,
+    this.fullName = '',
+    this.affiliation = '',
+    this.phone = '',
+    this.phoneInSignature = false,
+    this.closing = 'thanks',
+    this.signOff = 'deurim',
+    this.onboarded = false,
+    this.mobileData,
+    this.briefing = false,
+    this.briefingMinutes = 480,
+  });
+
+  /// Mails per account in a mail list.
+  final int listSize;
+
+  /// How often home checks for new mail; 0 is never.
+  final int checkMinutes;
+
+  /// 화면 모드: 'touch' (터치 중심) or 'voice' (음성 중심).
+  final String screenMode;
+
+  /// 자동 실행: asks about the unread mail by itself once a day, when the
+  /// Bluetooth device [autoDevice] (an ID from lib/bluetooth.dart) connects.
+  final bool autoRun;
+  final String? autoDevice;
+  final String? autoDeviceName;
+
+  /// The day 자동 실행 last asked, from [dayKey].
+  final String? autoRanOn;
+
+  /// 읽기 목소리: the Supertonic speaker id, an index into `readVoices`.
+  final int readVoice;
+
+  /// 답장 말투: 'none' (선택하지 않음: no tone is given to the model), 'neat'
+  /// (단정한 말투) or 'past' (내 보낸 메일 말투: [replyToneNote]).
+  final String replyTone;
+
+  /// One line about how the user writes, made from sent mail (lib/mail/tone.dart).
+  final String? replyToneNote;
+
+  /// 내 정보 (lib/mail/profile.dart): kept only on this device.
+  final String fullName;
+  final String affiliation;
+  final String phone;
+  final bool phoneInSignature;
+
+  /// 마무리 인사: 'thanks', 'wish' or 'none'.
+  final String closing;
+
+  /// 서명 끝말: 'deurim', 'ollim' or 'none'.
+  final String signOff;
+
+  /// The first-run onboarding was finished or skipped.
+  final bool onboarded;
+
+  /// Models may download on mobile data: null until asked, false for Wi-Fi only.
+  final bool? mobileData;
+
+  /// 아침 브리핑: a notification with the unread count once a day after
+  /// [briefingMinutes] (minutes of the day).
+  final bool briefing;
+  final int briefingMinutes;
+
+  /// 자동 실행 is on and hasn't asked yet on [now]'s day.
+  bool autoRunDue(DateTime now) =>
+      autoRun && autoDevice != null && autoRanOn != dayKey(now);
+
+  static String dayKey(DateTime now) => '${now.year}-${now.month}-${now.day}';
+
+  AppSettings copyWith({
+    int? listSize,
+    int? checkMinutes,
+    String? screenMode,
+    bool? autoRun,
+    String? autoDevice,
+    String? autoDeviceName,
+    String? autoRanOn,
+    int? readVoice,
+    String? replyTone,
+    String? replyToneNote,
+    String? fullName,
+    String? affiliation,
+    String? phone,
+    bool? phoneInSignature,
+    String? closing,
+    String? signOff,
+    bool? onboarded,
+    bool? mobileData,
+    bool? briefing,
+    int? briefingMinutes,
+  }) => AppSettings(
+    listSize: listSize ?? this.listSize,
+    checkMinutes: checkMinutes ?? this.checkMinutes,
+    screenMode: screenMode ?? this.screenMode,
+    autoRun: autoRun ?? this.autoRun,
+    autoDevice: autoDevice ?? this.autoDevice,
+    autoDeviceName: autoDeviceName ?? this.autoDeviceName,
+    autoRanOn: autoRanOn ?? this.autoRanOn,
+    readVoice: readVoice ?? this.readVoice,
+    replyTone: replyTone ?? this.replyTone,
+    replyToneNote: replyToneNote ?? this.replyToneNote,
+    fullName: fullName ?? this.fullName,
+    affiliation: affiliation ?? this.affiliation,
+    phone: phone ?? this.phone,
+    phoneInSignature: phoneInSignature ?? this.phoneInSignature,
+    closing: closing ?? this.closing,
+    signOff: signOff ?? this.signOff,
+    onboarded: onboarded ?? this.onboarded,
+    mobileData: mobileData ?? this.mobileData,
+    briefing: briefing ?? this.briefing,
+    briefingMinutes: briefingMinutes ?? this.briefingMinutes,
+  );
+
+  /// A new 답장 말투; copyWith can't null the note, so everything is copied by hand.
+  AppSettings withTone(String tone, String? note) => AppSettings(
+    listSize: listSize,
+    checkMinutes: checkMinutes,
+    screenMode: screenMode,
+    autoRun: autoRun,
+    autoDevice: autoDevice,
+    autoDeviceName: autoDeviceName,
+    autoRanOn: autoRanOn,
+    readVoice: readVoice,
+    replyTone: tone,
+    replyToneNote: note,
+    fullName: fullName,
+    affiliation: affiliation,
+    phone: phone,
+    phoneInSignature: phoneInSignature,
+    closing: closing,
+    signOff: signOff,
+    onboarded: onboarded,
+    mobileData: mobileData,
+    briefing: briefing,
+    briefingMinutes: briefingMinutes,
+  );
+
+  static Future<File> get _file async =>
+      File('${(await getApplicationSupportDirectory()).path}/settings.json');
+
+  /// The saved settings, or the defaults if there are none yet.
+  static Future<AppSettings> load() async {
+    try {
+      return AppSettings.fromJson(
+        jsonDecode(await (await _file).readAsString()) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      return const AppSettings();
+    }
+  }
+
+  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
+    listSize: json['listSize'] as int? ?? 20,
+    checkMinutes: json['checkMinutes'] as int? ?? 0,
+    screenMode: json['screenMode'] as String? ?? 'touch',
+    autoRun: json['autoRun'] as bool? ?? false,
+    autoDevice: json['autoDevice'] as String?,
+    autoDeviceName: json['autoDeviceName'] as String?,
+    autoRanOn: json['autoRanOn'] as String?,
+    readVoice: json['readVoice'] as int? ?? 0,
+    // The old 'ask' is 선택하지 않음 now.
+    replyTone: switch (json['replyTone']) {
+      'neat' => 'neat',
+      'past' => 'past',
+      _ => 'none',
+    },
+    replyToneNote: json['replyToneNote'] as String?,
+    fullName: json['fullName'] as String? ?? '',
+    affiliation: json['affiliation'] as String? ?? '',
+    phone: json['phone'] as String? ?? '',
+    phoneInSignature: json['phoneInSignature'] as bool? ?? false,
+    closing: switch (json['closing']) {
+      'wish' => 'wish',
+      'none' => 'none',
+      _ => 'thanks',
+    },
+    signOff: switch (json['signOff']) {
+      'ollim' => 'ollim',
+      'none' => 'none',
+      _ => 'deurim',
+    },
+    onboarded: json['onboarded'] as bool? ?? false,
+    mobileData: json['mobileData'] as bool?,
+    briefing: json['briefing'] as bool? ?? false,
+    briefingMinutes: json['briefingMinutes'] as int? ?? 480,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'listSize': listSize,
+    'checkMinutes': checkMinutes,
+    'screenMode': screenMode,
+    'autoRun': autoRun,
+    'autoDevice': autoDevice,
+    'autoDeviceName': autoDeviceName,
+    'autoRanOn': autoRanOn,
+    'readVoice': readVoice,
+    'replyTone': replyTone,
+    'replyToneNote': replyToneNote,
+    'fullName': fullName,
+    'affiliation': affiliation,
+    'phone': phone,
+    'phoneInSignature': phoneInSignature,
+    'closing': closing,
+    'signOff': signOff,
+    'onboarded': onboarded,
+    'mobileData': mobileData,
+    'briefing': briefing,
+    'briefingMinutes': briefingMinutes,
+  };
+
+  Future<void> save() => saveTo(_file);
+
+  /// One write at a time: 내 정보 saves on every keystroke, and overlapping
+  /// writes could leave a longer earlier one's tail, breaking the JSON.
+  static Future<void> _saving = Future.value();
+
+  @visibleForTesting
+  Future<void> saveTo(Future<File> file) {
+    final text = jsonEncode(toJson());
+    // A failed write mustn't stop the ones after it.
+    return _saving = _saving
+        .then((_) async {
+          await (await file).writeAsString(text);
+        })
+        .catchError((Object _) {});
+  }
+}
+
+/// 답장 말투 choices, for 설정 and the onboarding.
+const toneNames = {'none': '선택하지 않음', 'neat': '단정한 말투', 'past': '내 보낸 메일 말투'};
+
+/// 설정: a menu of 메일 연동, 화면 모드, 음성 설정, 알림 설정 and 도움말.
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({
+    super.key,
+    required this.from,
+    required this.accounts,
+    required this.settings,
+    required this.onChanged,
+    required this.accountsScreen,
+    required this.voiceScreen,
+    required this.aiModelsScreen,
+  });
+
+  final List<String> from;
+  final List<MailAccount> accounts;
+  final AppSettings settings;
+  final void Function(AppSettings) onChanged;
+
+  /// The account list, 음성 설정 and AI 모델 to open, given their breadcrumb.
+  final Widget Function(List<String> from) accountsScreen;
+
+  /// 음성 설정 and AI 모델 save through [_SettingsScreenState._set], so this
+  /// screen's copy keeps what they changed.
+  final Widget Function(
+    List<String> from,
+    AppSettings settings,
+    ValueChanged<AppSettings> onChanged,
+  )
+  voiceScreen;
+  final Widget Function(
+    List<String> from,
+    AppSettings settings,
+    ValueChanged<AppSettings> onChanged,
+  )
+  aiModelsScreen;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late var _settings = widget.settings;
+
+  void _set(AppSettings settings) {
+    setState(() => _settings = settings);
+    widget.onChanged(settings);
+  }
+
+  /// Picks the device 자동 실행 waits for, and turns it on.
+  Future<void> _pickDevice() async {
+    if (!await Bluetooth.allowed()) {
+      if (!mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          content: const Text(
+            '차나 이어폰에 연결되면 안 읽은 메일을 자동으로 읽어 드려요. '
+            '이를 위해 블루투스 권한이 필요해요.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('취소'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('계속'),
+            ),
+          ],
+        ),
+      );
+      if (go != true) return;
+    }
+    final devices = await Bluetooth.devices();
+    if (!mounted) return;
+    final picked = await showDialog<BluetoothDevice>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('어떤 기기에 연결되면 알려 드릴까요?'),
+        children: [
+          if (devices.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                Platform.isIOS
+                    ? '연결된 블루투스 오디오 기기가 없어요. 기기를 먼저 연결해 주세요.'
+                    : '페어링된 기기가 없어요. 블루투스를 켜고 권한을 허용해 주세요.',
+              ),
+            ),
+          for (final d in devices)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, d),
+              child: Text(d.name, style: const TextStyle(fontSize: 17)),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) {
+      _set(
+        _settings.copyWith(
+          autoRun: true,
+          autoDevice: picked.id,
+          autoDeviceName: picked.name,
+        ),
+      );
+      await _explainClosedLaunch();
+    }
+  }
+
+  /// A closed app only opens itself on Android, with 다른 앱 위에 표시
+  /// allowed. iOS never lets it, so a Shortcuts automation opens it there.
+  Future<void> _explainClosedLaunch() async {
+    if (Platform.isAndroid && await Bluetooth.launchAllowed()) return;
+    if (!mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('앱이 꺼져 있을 때도 알려 드릴까요?'),
+        content: Text(
+          Platform.isIOS
+              ? 'iPhone에서는 앱이 스스로 켜지지 않아요. 단축어 앱의 자동화에서 '
+                    '새로운 자동화 > 블루투스로 이 기기를 고르고, 즉시 실행으로 '
+                    'Alpha Mail 앱을 열도록 해 주세요.'
+              : '‘다른 앱 위에 표시’를 허용하면 앱이 꺼져 있어도 기기가 연결될 때 '
+                    '앱이 열리고 물어봐요.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(Platform.isIOS ? '확인' : '나중에'),
+          ),
+          if (Platform.isAndroid)
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('허용하러 가기'),
+            ),
+        ],
+      ),
+    );
+    if (go == true) await Bluetooth.allowLaunch();
+  }
+
+  void _open(Widget screen) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+
+  @override
+  Widget build(BuildContext context) {
+    final trail = [...widget.from, '설정'];
+    return AppPage(
+      trail: trail,
+      children: [
+        const ScreenTitle('', '설정'),
+        const SizedBox(height: 20),
+        MenuGroup(
+          children: [
+            MenuRow(
+              '메일 연동',
+              widget.accounts.isEmpty
+                  ? '아직 연결한 메일이 없어요'
+                  : [for (final a in widget.accounts) a.address].join('\n'),
+              icon: Icons.alternate_email_rounded,
+              onTap: () => _open(widget.accountsScreen(trail)),
+            ),
+            MenuRow(
+              '화면 모드',
+              _settings.screenMode == 'voice'
+                  ? '말로 듣고 답하는 큰 화면'
+                  : '눌러서 확인하는 기본 화면',
+              icon: Icons.dashboard_customize_outlined,
+              trailing: _choices(_settings.screenMode, const [
+                ('touch', '터치'),
+                ('voice', '음성'),
+              ], (v) => _set(_settings.copyWith(screenMode: v))),
+            ),
+            MenuRow(
+              '자동 실행',
+              _settings.autoDeviceName == null
+                  ? '블루투스 기기에 연결되면 안 읽은 메일을 알려 줘요'
+                  : '${_settings.autoDeviceName}에 연결되면 하루 한 번 알려 줘요',
+              icon: Icons.bluetooth_rounded,
+              onTap: _pickDevice,
+              trailing: Switch(
+                value: _settings.autoRun,
+                onChanged: (on) {
+                  if (on && _settings.autoDevice == null) {
+                    _pickDevice();
+                    return;
+                  }
+                  _set(_settings.copyWith(autoRun: on));
+                  if (on) _explainClosedLaunch();
+                },
+              ),
+            ),
+            MenuRow(
+              '내 정보',
+              _settings.fullName.isEmpty ? '아직 없어요' : _settings.fullName,
+              icon: Icons.person_outline_rounded,
+              onTap: () =>
+                  _open(MyInfoScreen(settings: _settings, onChanged: _set)),
+            ),
+            MenuRow(
+              '답장 말투',
+              switch ((_settings.replyTone, _settings.replyToneNote)) {
+                // The kept note is shown, so it's plain what was saved.
+                ('past', final note?) =>
+                  '${toneNames['past']} · ${note.length > 30 ? '${note.substring(0, 30)}…' : note}',
+                _ => toneNames[_settings.replyTone] ?? toneNames['none']!,
+              },
+              icon: Icons.edit_note_rounded,
+              onTap: () => _open(
+                ReplyToneScreen(
+                  settings: _settings,
+                  accounts: widget.accounts,
+                  onChanged: _set,
+                ),
+              ),
+            ),
+            MenuRow(
+              'AI 모델',
+              '음성인식·읽기·요약 모델 받기와 삭제',
+              icon: Icons.memory_rounded,
+              onTap: () => _open(widget.aiModelsScreen(trail, _settings, _set)),
+            ),
+            MenuRow(
+              '음성 설정',
+              '읽는 목소리 변경',
+              icon: Icons.record_voice_over_outlined,
+              onTap: () => _open(widget.voiceScreen(trail, _settings, _set)),
+            ),
+            MenuRow(
+              '알림 설정',
+              '새 메일 확인, 새 메일 알림',
+              icon: Icons.notifications_none_rounded,
+              onTap: () => _open(
+                NotificationSettingsScreen(
+                  from: trail,
+                  settings: _settings,
+                  onChanged: _set,
+                ),
+              ),
+            ),
+            MenuRow(
+              '도움말',
+              '오류 코드별 해결 방법',
+              icon: Icons.help_outline_rounded,
+              onTap: () => _open(HelpScreen(from: trail)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 알림 설정: how often home checks for new mail, and alerts to come.
+class NotificationSettingsScreen extends StatefulWidget {
+  const NotificationSettingsScreen({
+    super.key,
+    required this.from,
+    required this.settings,
+    required this.onChanged,
+    this.askPermission = askNotificationPermission,
+    this.schedule = scheduleBriefing,
+    this.pickTime = _pickBriefingTime,
+  });
+
+  final List<String> from;
+  final AppSettings settings;
+  final void Function(AppSettings) onChanged;
+
+  /// Replaceable so tests need no phone.
+  final Future<bool> Function() askPermission;
+  final Future<void> Function(bool on) schedule;
+  final Future<TimeOfDay?> Function(BuildContext, TimeOfDay) pickTime;
+
+  @override
+  State<NotificationSettingsScreen> createState() =>
+      _NotificationSettingsScreenState();
+}
+
+class _NotificationSettingsScreenState
+    extends State<NotificationSettingsScreen> {
+  late var _settings = widget.settings;
+
+  void _change(AppSettings next) {
+    setState(() => _settings = next);
+    widget.onChanged(next);
+  }
+
+  /// On only once the system lets us notify; refused stays off.
+  Future<void> _setBriefing(bool on) async {
+    if (on && !await widget.askPermission()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('알림을 허용해야 아침 브리핑을 받을 수 있어요. 설정에서 허용해 주세요.'),
+        ),
+      );
+      return;
+    }
+    try {
+      await widget.schedule(on);
+    } catch (e) {
+      debugPrint('Briefing not scheduled: $e');
+      return;
+    }
+    if (mounted) _change(_settings.copyWith(briefing: on));
+  }
+
+  Future<void> _setBriefingTime() async {
+    final m = _settings.briefingMinutes;
+    final t = await widget.pickTime(
+      context,
+      TimeOfDay(hour: m ~/ 60, minute: m % 60),
+    );
+    // A new time counts again today if it hasn't come yet.
+    if (t != null && mounted) {
+      _change(_settings.copyWith(briefingMinutes: t.hour * 60 + t.minute));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AppPage(
+    trail: [...widget.from, '알림 설정'],
+    children: [
+      const ScreenTitle('알림 설정', '새 메일을 언제 알려 드릴까요?'),
+      const SizedBox(height: 20),
+      MenuGroup(
+        children: [
+          MenuRow(
+            '새 메일 확인',
+            '홈의 안 읽은 메일 수를 다시 불러와요',
+            trailing: _choices(
+              _settings.checkMinutes,
+              const [(0, '끄기'), (5, '5분'), (15, '15분')],
+              (v) {
+                setState(() => _settings = _settings.copyWith(checkMinutes: v));
+                widget.onChanged(_settings);
+              },
+            ),
+          ),
+          MenuRow(
+            '아침 브리핑',
+            '${_settings.briefing ? '매일 ${_clock(_settings.briefingMinutes)}에' : '아침에'} '
+                '안 읽은 메일 수를 알려 줘요'
+                '${Platform.isIOS ? '\n아이폰은 시스템이 확인 시각을 정해서 조금 늦을 수 있어요' : ''}',
+            trailing: Switch(
+              value: _settings.briefing,
+              onChanged: _setBriefing,
+            ),
+          ),
+          if (_settings.briefing)
+            MenuRow(
+              '알림 시각',
+              _clock(_settings.briefingMinutes),
+              onTap: _setBriefingTime,
+            ),
+          MenuRow(
+            '새 메일 알림',
+            '새 메일이 오면 알려 드려요',
+            trailing: StatusChip(
+              '곧 지원',
+              Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+Widget _choices<T>(
+  T value,
+  List<(T, String)> options,
+  void Function(T) onPick,
+) => SegmentedButton<T>(
+  showSelectedIcon: false,
+  segments: [
+    for (final (v, label) in options)
+      ButtonSegment(value: v, label: Text(label)),
+  ],
+  selected: {value},
+  onSelectionChanged: (picked) => onPick(picked.single),
+);
+
+String _clock(int minutes) =>
+    '${minutes ~/ 60 < 12 ? '오전' : '오후'} ${(minutes ~/ 60 + 11) % 12 + 1}:'
+    '${(minutes % 60).toString().padLeft(2, '0')}';
+
+Future<TimeOfDay?> _pickBriefingTime(BuildContext context, TimeOfDay initial) =>
+    showTimePicker(context: context, initialTime: initial);
