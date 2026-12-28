@@ -1,8 +1,8 @@
 # Alpha Mail
 
-[![최신 릴리즈](https://img.shields.io/github/v/release/AppLegend-boys/alpha-mail?include_prereleases&label=release&color=2E3F8F)](https://github.com/AppLegend-boys/alpha-mail/releases)
-[![릴리즈 빌드](https://img.shields.io/github/actions/workflow/status/AppLegend-boys/alpha-mail/release.yml?label=release%20build)](https://github.com/AppLegend-boys/alpha-mail/actions/workflows/release.yml)
-[![CI](https://img.shields.io/github/actions/workflow/status/AppLegend-boys/alpha-mail/ci.yml?branch=main&label=CI)](https://github.com/AppLegend-boys/alpha-mail/actions/workflows/ci.yml)
+[![최신 릴리즈](https://img.shields.io/github/v/release/gunoo-p/alpha-mail?include_prereleases&label=release&color=2E3F8F)](https://github.com/gunoo-p/alpha-mail/releases)
+[![릴리즈 빌드](https://img.shields.io/github/actions/workflow/status/gunoo-p/alpha-mail/release.yml?label=release%20build)](https://github.com/gunoo-p/alpha-mail/actions/workflows/release.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/gunoo-p/alpha-mail/ci.yml?branch=main&label=CI)](https://github.com/gunoo-p/alpha-mail/actions/workflows/ci.yml)
 ![플랫폼](https://img.shields.io/badge/platform-Android%20%7C%20iOS%2016%2B-555)
 ![Flutter](https://img.shields.io/badge/Flutter-3.47-02569B?logo=flutter)
 ![온디바이스 AI](https://img.shields.io/badge/AI-on--device-2E7D32)
@@ -60,7 +60,7 @@
 
 ## 설치
 
-[GitHub 릴리즈](https://github.com/AppLegend-boys/alpha-mail/releases)에서 Android APK를 받습니다. 보통 폰은 `alpha-mail-<버전>-arm64-v8a.apk`입니다. 이름에 `-rc`가 붙은 버전은 시험 릴리즈입니다.
+[GitHub 릴리즈](https://github.com/gunoo-p/alpha-mail/releases)에서 Android APK를 받습니다. 보통 폰은 `alpha-mail-<버전>-arm64-v8a.apk`입니다. 이름에 `-rc`가 붙은 버전은 시험 릴리즈입니다.
 
 ## 실행
 
