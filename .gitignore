@@ -57,3 +57,7 @@ graphify-out/
 # Claude Code: AI instructions and auto-run hooks stay local (public repo)
 CLAUDE.md
 .claude/
+
+# AI instructions stay local (public repo)
+AGENTS.md
+.codex/

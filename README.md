@@ -79,7 +79,6 @@ flutter build apk --split-per-abi   # → build/app/outputs/flutter-apk/
 
 ## 문서
 
-- `AGENTS.md`: 코드 구조와 꼭 지킬 규칙
 - `DESIGN.md`: 디자인 기준
 - `TIMELINE.md`: 날짜별 작업 기록과 결정
 - `TROUBLESHOOTING.md`: 겪은 문제와 해결
